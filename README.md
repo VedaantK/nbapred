@@ -1,43 +1,74 @@
-# NBA Points Prediction Model
+# NBA Player Points Predictor
 
-Predicts NBA player points over/under using an ensemble of ML models (Linear Regression, Random Forest, XGBoost) and compares predictions against live sportsbook and prediction-market lines to surface positive expected-value opportunities. Sportsbook lines are pulled from [The Odds API](https://the-odds-api.com) using Python's `requests` module in [`ingestion/odds_api.py`](ingestion/odds_api.py), passing an `apiKey`, `regions`, `markets=player_points`, and `oddsFormat` as query parameters. The API returns JSON containing nested `bookmakers → markets → outcomes` objects, each with a player name (string), a `point` line (float), and an American `price` (int), which the parser converts into implied probabilities and stores in SQLite. Player game logs are pulled the same way from the keyless `nba_api` package.
+**Predicts how many points an NBA player will score, then compares the forecast with sportsbook and
+prediction-market lines to look for mispriced over/unders.**
 
-**Live dashboard:** https://vedaantk.github.io/nba-predictor/ · **Full setup guide:** [SETUP.md](SETUP.md)
+**[Live dashboard →](https://vedaantk.github.io/nba-predictor/)** · [Setup guide](SETUP.md)
 
----
+## Results
 
-## API key setup
+Trained on about 44,600 player-games from 2020-21 onward and tested on the 11,146 games after
+2025-11-12 (a time split, so the model never sees the future):
 
-Only The Odds API requires a key (NBA Stats, Kalshi, and Polymarket are keyless).
+| Model | MAE (points) | RMSE | Over/under hit rate* |
+|---|---|---|---|
+| Linear regression | **5.19** | **6.69** | **56.1%** |
+| XGBoost | 5.23 | 6.74 | 55.8% |
+| Random forest | 5.23 | 6.73 | 55.5% |
+| PyTorch neural net | 5.27 | 6.82 | 55.6% |
 
-1. Get a free key at **[the-odds-api.com](https://the-odds-api.com)** (500 requests/month, free tier).
-2. `cp .env.example .env` and paste your key in as `ODDS_API_KEY=your_key_here`.
-3. `config/settings.py` loads it from the environment via `python-dotenv`.
+\* How often the model correctly called over/under each player's own pre-game rolling average.
 
-`.env` is gitignored and never committed — only the placeholder `.env.example` is tracked.
+**What I took from this:**
+- **The plain linear model is as good as the complex ones.** Most of the signal is in recent
+  scoring form: the 20-game average alone carries about 70% of the random forest's feature importance.
+- **The headline accuracy was wrong at first.** An earlier version scored about 77% because it
+  measured over/under against one league-wide line, which mostly tests whether a player is a
+  starter. Switching to per-player lines gave the honest number in the table.
+- **56% beats a coin flip but doesn't prove an edge.** Sportsbook lines are sharper than a rolling
+  average. The live comparison against real lines is the actual test, and it's running now.
 
----
+## How it works
 
-## Quickstart
+```
+nba_api game logs ─┐
+injury reports ────┼─► 52 features ─► 4-model ensemble ─► predicted points
+team pace/defense ─┘                                            │
+The Odds API · Kalshi · Polymarket ─► implied probabilities ────┴─► edge ─► Kelly-sized paper bets
+```
+
+- **Features** ([`features/engineer.py`](features/engineer.py)): rolling scoring windows and
+  trends, rest days, back-to-backs, home/away, opponent defensive rating and pace, and injury context (key teammates
+  out, opposing star out). Everything is computed only from data before game day.
+- **Ensemble** ([`models/`](models)): linear regression, random forest, XGBoost and a PyTorch
+  network. Each model's weight is set by its over/under hit rate on the last 14 days of scored picks.
+- **Market scanner** ([`models/market_scanner.py`](models/market_scanner.py)): converts American
+  odds and market prices into implied probabilities and flags lines where the model disagrees.
+- **Paper trader** ([`models/paper_trader.py`](models/paper_trader.py)): sizes paper bets with the
+  Kelly criterion. A Q-learning agent ([`models/rl_agent.py`](models/rl_agent.py)) learns whether to
+  skip or bet ¼ to full Kelly, based on edge size, confidence and recent accuracy.
+- **Pipeline:** [`scripts/daily_pipeline.py`](scripts/daily_pipeline.py) updates game logs and team
+  stats, pulls the day's lines, and generates predictions. [`scripts/score_results.py`](scripts/score_results.py)
+  grades them after the games. A FastAPI backend serves a React dashboard.
+
+## Run it
+
+Only [The Odds API](https://the-odds-api.com) needs a key (free tier: 500 requests a month).
+NBA Stats, Kalshi and Polymarket are keyless.
 
 ```bash
 git clone https://github.com/VedaantK/nbapred.git
 cd nbapred
-
-python3 -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+python3 -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-
-cp .env.example .env        # then paste your Odds API key into .env
+cp .env.example .env              # add ODDS_API_KEY
 
 python -m scripts.backfill_data   # one-time, ~20 min
-python train.py                   # trains the ensemble, ~2-10 min
+python train.py                   # ~2-10 min
 uvicorn api.server:app --reload --port 8000
+cd dashboard && npm install && npm run dev   # second terminal → http://localhost:5173
 ```
 
-In a second terminal:
+`.env` is gitignored. Windows commands and troubleshooting are in [SETUP.md](SETUP.md).
 
-```bash
-cd dashboard && npm install && npm run dev
-```
-
-Open http://localhost:5173. For Windows commands and troubleshooting, see **[SETUP.md](SETUP.md)**.
+**Stack:** Python, pandas, scikit-learn, XGBoost, PyTorch, FastAPI, SQLite, React, Vite, Tailwind.
