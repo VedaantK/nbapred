@@ -1,5 +1,7 @@
 # NBA Player Points Predictor
 
+[![CI](https://github.com/VedaantK/nbapred/actions/workflows/ci.yml/badge.svg)](https://github.com/VedaantK/nbapred/actions/workflows/ci.yml)
+
 **Predicts how many points an NBA player will score, then compares the forecast with sportsbook and
 prediction-market lines to look for mispriced over/unders.**
 
@@ -51,12 +53,24 @@ The Odds API · Kalshi · Polymarket ─► implied probabilities ────�
   network. Each model's weight is set by its over/under hit rate on the last 14 days of scored picks.
 - **Market scanner** ([`models/market_scanner.py`](models/market_scanner.py)): converts American
   odds and market prices into implied probabilities and flags lines where the model disagrees.
-- **Paper trader** ([`models/paper_trader.py`](models/paper_trader.py)): sizes paper bets with the
-  Kelly criterion. A Q-learning agent ([`models/rl_agent.py`](models/rl_agent.py)) learns whether to
-  skip or bet ¼ to full Kelly, based on edge size, confidence and recent accuracy.
+- **Paper trader** ([`models/paper_trader.py`](models/paper_trader.py)): sizes paper bets at
+  half Kelly, capped at 20% of the bankroll. A Q-learning agent ([`models/rl_agent.py`](models/rl_agent.py))
+  then learns whether to skip or bet ¼ to all of that size, based on edge size, confidence, recent
+  accuracy and time of day.
 - **Pipeline:** [`scripts/daily_pipeline.py`](scripts/daily_pipeline.py) updates game logs and team
   stats, pulls the day's lines, and generates predictions. [`scripts/score_results.py`](scripts/score_results.py)
   grades them after the games. A FastAPI backend serves a React dashboard.
+
+## Known limits
+
+- **No betting results yet.** The table above uses each player's own average as the line, so it says
+  nothing about profit against real prices.
+- **Injury features are inactive.** The ESPN endpoint currently returns no data, so the three injury
+  features were zero in the results above.
+- **Live predictions miss the matchup.** Training uses the real opponent and home/away; the live
+  pipeline doesn't pass them in yet, so it assumes an away game against an average defense.
+- **Prices are optimistic.** Kalshi bets are priced at the bid/ask midpoint with no fees, and
+  sportsbook probabilities still include the bookmaker's margin.
 
 ## Run it
 
@@ -75,6 +89,9 @@ python train.py                   # ~2-10 min
 uvicorn api.server:app --reload --port 8000
 cd dashboard && npm install && npm run dev   # second terminal → http://localhost:5173
 ```
+
+Run the tests with `pip install pytest && pytest`. They cover odds conversion, Kelly sizing, bet
+settlement and feature leakage, and need no API key or network.
 
 `.env` is gitignored. Windows commands and troubleshooting are in [SETUP.md](SETUP.md).
 

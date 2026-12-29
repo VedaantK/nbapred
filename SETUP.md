@@ -49,7 +49,7 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-> **PyTorch note**: `requirements.txt` installs the CPU version of PyTorch automatically. This is sufficient for training and inference. If you have an NVIDIA GPU and want faster training, install the GPU build from pytorch.org after the step above.
+> **PyTorch note**: On Mac and Windows, `requirements.txt` installs the CPU version of PyTorch. This is sufficient for training and inference. If you have an NVIDIA GPU and want faster training, install the GPU build from pytorch.org after the step above.
 
 ---
 
@@ -90,7 +90,7 @@ This creates `data/nba_predictor.db` with all required tables.
 
 ## 5. Backfill Historical Data
 
-Pull 3 seasons of player game logs and team stats (needed to train models):
+Pull 7 seasons (2020-21 onward) of player game logs and team stats (needed to train models):
 
 ```bash
 python -m scripts.backfill_data

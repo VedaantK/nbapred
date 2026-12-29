@@ -224,6 +224,7 @@ def init_db(db_path: str | Path = DB_PATH):
     # Add RL columns to paper_bets if they don't exist yet (idempotent migrations)
     _migrate_paper_bets_rl(db_path)
     _migrate_paper_bets_scanner(db_path)
+    _migrate_predictions_scoring(db_path)
 
     logger.info(f"Database initialized at {db_path}")
 
@@ -245,6 +246,19 @@ def _migrate_paper_bets_scanner(db_path: str | Path):
         existing = {row[1] for row in conn.execute("PRAGMA table_info(paper_bets)").fetchall()}
         if "scan_time" not in existing:
             conn.execute("ALTER TABLE paper_bets ADD COLUMN scan_time TEXT")
+        conn.commit()
+
+
+def _migrate_predictions_scoring(db_path: str | Path):
+    """Add model_was_correct to predictions if missing.
+
+    Scoring writes it and the paper trader reads it. Without it, scoring
+    recorded nothing and placing or settling any bet raised an error.
+    """
+    with get_connection(db_path) as conn:
+        existing = {row[1] for row in conn.execute("PRAGMA table_info(predictions)").fetchall()}
+        if "model_was_correct" not in existing:
+            conn.execute("ALTER TABLE predictions ADD COLUMN model_was_correct INTEGER")
         conn.commit()
 
 
