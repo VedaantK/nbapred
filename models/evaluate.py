@@ -46,7 +46,8 @@ def score_past_predictions(db_path: str | Path = DB_PATH, game_date: str | None 
                 (player_id, game_date_str),
             ).fetchone()
             sb_line = line_row[0] if line_row else None
-            went_over = int(actual_pts > sb_line) if sb_line is not None else None
+            # A push (landing exactly on the line) is neither over nor under
+            went_over = int(actual_pts > sb_line) if sb_line is not None and actual_pts != sb_line else None
 
             # Insert into results table
             try:
@@ -127,7 +128,7 @@ def analyze_prediction_errors(db_path: str | Path = DB_PATH, game_date: str | No
                 CASE WHEN (p.predicted_over_prob > 0.5) = r.went_over THEN 1 ELSE 0 END AS correct
             FROM predictions p
             JOIN results r ON p.player_id = r.player_id AND p.game_date = r.game_date
-            WHERE p.game_date = ? AND r.actual_points IS NOT NULL
+            WHERE p.game_date = ? AND r.went_over IS NOT NULL
             """,
             conn,
             params=(game_date_str,),

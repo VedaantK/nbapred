@@ -155,17 +155,23 @@ def find_opportunities(game_date: str, db_path: str | Path = DB_PATH) -> list[di
             if model_prob is None:
                 continue
 
+            # model_prob is P(over pred line), so it can only be compared with a
+            # Kalshi price for that same line.
+            if k_line != pred["line"]:
+                continue
+
             # Edge vs Kalshi current price
             over_edge = model_prob - k_over_prob
             under_edge = (1.0 - model_prob) - k_under_prob
 
-            # Pick the direction with greater edge
-            if abs(over_edge) >= abs(under_edge) and abs(over_edge) >= SCANNER_MIN_EDGE:
+            # Pick the underpriced side. The two edges mirror each other, so compare
+            # them signed: on absolute size an "under" always looked like an "over".
+            if over_edge >= under_edge and over_edge >= SCANNER_MIN_EDGE:
                 direction = "over"
                 edge = over_edge
                 implied_prob = k_over_prob
                 dec_odds = 1.0 / max(k_over_prob, 0.01)
-            elif abs(under_edge) >= SCANNER_MIN_EDGE:
+            elif under_edge >= SCANNER_MIN_EDGE:
                 direction = "under"
                 edge = under_edge
                 implied_prob = k_under_prob
@@ -175,7 +181,7 @@ def find_opportunities(game_date: str, db_path: str | Path = DB_PATH) -> list[di
 
             opportunities.append({
                 "player_name": k_name,
-                "line": k_line or pred["line"],
+                "line": k_line,
                 "kalshi_over_prob": round(k_over_prob, 4),
                 "kalshi_under_prob": round(k_under_prob, 4),
                 "model_prob": round(model_prob, 4),
@@ -238,8 +244,9 @@ def scan_and_place_bets(game_date: str, db_path: str | Path = DB_PATH) -> dict:
             if player_name.lower() in existing_bets:
                 continue
 
-            # Kelly sizing
-            base_frac = kelly_fraction(opp["model_prob"], opp["decimal_odds"])
+            # Kelly sizing, using the probability that this side wins
+            win_prob = opp["model_prob"] if opp["direction"] == "over" else 1.0 - opp["model_prob"]
+            base_frac = kelly_fraction(win_prob, opp["decimal_odds"])
             if base_frac <= 0:
                 continue
 

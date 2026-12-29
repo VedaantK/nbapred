@@ -766,7 +766,7 @@ async def get_daily_results(game_date: str | None = None):
     fetched = any(p.get("actual_points") is not None for p in players)
 
     # Summary stats
-    scored = [p for p in players if p.get("actual_points") is not None]
+    scored = [p for p in players if p.get("went_over") is not None]  # leaves out pushes
     if scored:
         errors = [abs((p["actual_points"] or 0) - (p["predicted_points"] or 0)) for p in scored]
         correct_count = sum(1 for p in scored if p.get("correct") == 1)

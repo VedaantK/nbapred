@@ -11,6 +11,7 @@ from pathlib import Path
 from config.settings import DB_PATH
 from config.logging_config import setup_logging
 from models.rl_agent import RLBettingAgent, encode_state, ACTION_KELLY_MULT
+from utils.name_matcher import find_best_match
 from datetime import datetime as _dt
 
 
@@ -63,7 +64,8 @@ def get_bankroll(db_path: str | Path = DB_PATH) -> float:
     conn.execute("PRAGMA busy_timeout = 10000")
     try:
         row = conn.execute(
-            "SELECT balance_after FROM bankroll_history ORDER BY created_at DESC LIMIT 1"
+            # id breaks ties: created_at only has one-second resolution
+            "SELECT balance_after FROM bankroll_history ORDER BY created_at DESC, id DESC LIMIT 1"
         ).fetchone()
         return float(row[0]) if row else DEFAULT_BANKROLL
     finally:
@@ -158,6 +160,15 @@ def generate_paper_bets(
             logger.info(f"No qualifying predictions for {game_date} (min_edge={min_edge:.0%})")
             return []
 
+        # Latest Kalshi strike per player (later rows overwrite earlier ones)
+        kalshi_lines = dict(conn.execute(
+            """
+            SELECT player_name, line FROM prediction_market_lines
+            WHERE source = 'kalshi' AND game_date = ? ORDER BY id
+            """,
+            (game_date,),
+        ).fetchall())
+
         current_balance = get_bankroll(db_path)
         generated = []
 
@@ -174,13 +185,20 @@ def generate_paper_bets(
             if kalshi_prob is None:
                 continue
 
+            # model_prob is P(over sb_line), so it can only be compared with a
+            # Kalshi price for that same line.
+            if kalshi_lines.get(find_best_match(player_name, list(kalshi_lines))) != sb_line:
+                continue
+
             if bet_direction == "over":
+                win_prob = model_prob
                 implied = kalshi_prob
                 source_edge = model_prob - kalshi_prob
                 dec_odds = 1.0 / max(kalshi_prob, 0.01)
             else:
+                win_prob = 1.0 - model_prob
                 implied = 1.0 - kalshi_prob
-                source_edge = (1.0 - model_prob) - implied
+                source_edge = win_prob - implied
                 dec_odds = 1.0 / max(implied, 0.01)
 
             if source_edge < min_edge:
@@ -193,8 +211,8 @@ def generate_paper_bets(
                 "source_edge": source_edge,
             }
 
-            # Base Kelly fraction
-            base_frac = kelly_fraction(model_prob, best["decimal_odds"])
+            # Base Kelly fraction, using the probability that this bet wins
+            base_frac = kelly_fraction(win_prob, best["decimal_odds"])
             if base_frac <= 0:
                 continue
 
@@ -272,7 +290,7 @@ def generate_paper_bets(
 def settle_paper_bets(game_date: str, db_path: str | Path = DB_PATH) -> dict:
     """
     Settle all pending paper bets for game_date using actual results from the results table.
-    Returns summary: {settled, won, lost, net_pnl}.
+    Returns summary: {settled, won, lost, pushed, net_pnl}. A push refunds the stake.
     """
     db_path = Path(db_path)
     conn = sqlite3.connect(str(db_path))
@@ -290,18 +308,23 @@ def settle_paper_bets(game_date: str, db_path: str | Path = DB_PATH) -> dict:
         ).fetchall()
 
         if not pending:
-            return {"settled": 0, "won": 0, "lost": 0, "net_pnl": 0.0, "game_date": game_date}
+            return {"settled": 0, "won": 0, "lost": 0, "pushed": 0, "net_pnl": 0.0, "game_date": game_date}
 
-        # Load results for the date
+        # Load results for the date: 1 = over, 0 = under, -1 = push (landed on the line)
         results = {}
         for r in conn.execute(
-            "SELECT player_name, went_over FROM results WHERE game_date = ? AND went_over IS NOT NULL",
+            """
+            SELECT player_name,
+                   CASE WHEN actual_points = sportsbook_line THEN -1 ELSE went_over END AS outcome
+            FROM results WHERE game_date = ? AND outcome IS NOT NULL
+            """,
             (game_date,),
         ).fetchall():
             results[r[0].lower()] = int(r[1])
 
         won_count = 0
         lost_count = 0
+        pushed_count = 0
         net_pnl = 0.0
         settled_count = 0
         current_balance = get_bankroll(db_path)
@@ -321,12 +344,20 @@ def settle_paper_bets(game_date: str, db_path: str | Path = DB_PATH) -> dict:
                 continue
 
             won = (direction == "over" and went_over == 1) or (direction == "under" and went_over == 0)
-            if won:
+            if went_over == -1:
+                status = "push"
+                payout = amount
+                profit_loss = 0.0
+                pushed_count += 1
+                current_balance = round(current_balance + payout, 2)
+            elif won:
+                status = "won"
                 payout = round(amount * dec_odds, 2)
                 profit_loss = round(payout - amount, 2)
                 won_count += 1
                 current_balance = round(current_balance + payout, 2)
             else:
+                status = "lost"
                 payout = 0.0
                 profit_loss = -amount
                 lost_count += 1
@@ -339,7 +370,7 @@ def settle_paper_bets(game_date: str, db_path: str | Path = DB_PATH) -> dict:
                 SET status = ?, payout = ?, profit_loss = ?, settled_at = CURRENT_TIMESTAMP
                 WHERE id = ?
                 """,
-                ("won" if won else "lost", payout, profit_loss, bet_id),
+                (status, payout, profit_loss, bet_id),
             )
             settled_count += 1
 
@@ -379,6 +410,7 @@ def settle_paper_bets(game_date: str, db_path: str | Path = DB_PATH) -> dict:
             "settled": settled_count,
             "won": won_count,
             "lost": lost_count,
+            "pushed": pushed_count,
             "net_pnl": net_pnl,
             "game_date": game_date,
         }
@@ -452,18 +484,19 @@ def get_trader_performance(db_path: str | Path = DB_PATH, days: int = 30) -> dic
         total = len(bets_df)
         won = int((bets_df["status"] == "won").sum())
         lost = int((bets_df["status"] == "lost").sum())
-        win_rate = round(won / total, 3) if total > 0 else None
+        win_rate = round(won / (won + lost), 3) if won + lost > 0 else None  # pushes excluded
 
         by_source = {}
         for source, grp in bets_df.groupby("odds_source"):
             g_won = int((grp["status"] == "won").sum())
+            g_lost = int((grp["status"] == "lost").sum())
             g_total = len(grp)
             g_pnl = round(float(grp["profit_loss"].sum()), 2)
             wagered = float(grp["bet_amount"].sum())
             by_source[source] = {
                 "bets": g_total,
                 "won": g_won,
-                "lost": g_total - g_won,
+                "lost": g_lost,
                 "pnl": g_pnl,
                 "roi": round(g_pnl / wagered, 3) if wagered > 0 else None,
             }

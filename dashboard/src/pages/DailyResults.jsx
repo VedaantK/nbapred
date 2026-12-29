@@ -29,6 +29,7 @@ function MetricCard({ label, value, sub, color = 'text-white' }) {
 
 function ResultBadge({ went_over, model_predicted_over, actual_points }) {
   if (actual_points == null) return <span className="text-gray-600 text-xs">Pending</span>
+  if (went_over == null) return <span className="text-gray-400 text-xs">PUSH</span>
   const direction = went_over ? 'OVER' : 'UNDER'
   const correct = went_over === model_predicted_over
   return (

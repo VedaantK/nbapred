@@ -124,17 +124,19 @@ def _load_injury_data(game_date: str, conn: sqlite3.Connection) -> dict[int, dic
     }
 
 
-def _get_player_season_avg(player_id: int, conn: sqlite3.Connection, window: int = 82) -> float:
-    """Return rolling season PPG for a player (last `window` games)."""
+def _get_player_season_avg(
+    player_id: int, before_date: str, conn: sqlite3.Connection, window: int = 82
+) -> float:
+    """Return PPG over a player's last `window` games strictly before before_date."""
     try:
         rows = conn.execute(
             """
             SELECT points FROM player_game_logs
-            WHERE player_id = ?
+            WHERE player_id = ? AND game_date < ?
             ORDER BY game_date DESC
             LIMIT ?
             """,
-            (player_id, window),
+            (player_id, before_date, window),
         ).fetchall()
     except Exception:
         return 0.0
@@ -211,7 +213,7 @@ def _build_injury_features(
             continue  # skip self (own injury handled upstream by not predicting)
 
         team = str(info.get("team_abbreviation", "")).upper()
-        ppg = _get_player_season_avg(pid, conn)
+        ppg = _get_player_season_avg(pid, game_date, conn)
 
         if ppg < STAR_PPG_THRESHOLD:
             continue  # not a star player
