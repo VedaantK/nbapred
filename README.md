@@ -11,7 +11,7 @@ prediction-market lines to look for mispriced over/unders.**
 
 - **What it is:** a program that predicts how many points an NBA player will score in a game.
 - **Why it matters:** betting sites set a points line for each player. If a model can predict better than that line, it has found a mispriced bet. All bets here are simulated, with no real money.
-- **How it works:** it learns from about 44,600 past player performances, using recent scoring, rest, opponent defense and injuries. Four different models each make a prediction, and the predictions are combined.
+- **How it works:** it learns from about 44,600 past player performances, using recent scoring, rest and opponent defense. Four different models each make a prediction, and the predictions are combined.
 - **Result:** each model is off by about 5 points on average. The simplest one did as well as the most complex, and I haven't shown that any of them beats real betting lines.
 
 ## Results
