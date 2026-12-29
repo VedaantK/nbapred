@@ -5,6 +5,13 @@ prediction-market lines to look for mispriced over/unders.**
 
 **[Live dashboard →](https://vedaantk.github.io/nba-predictor/)** · [Setup guide](SETUP.md)
 
+## In plain English
+
+- **What it is:** a program that predicts how many points an NBA player will score in a game.
+- **Why it matters:** betting sites set a points line for each player. If a model can predict better than that line, it has found a mispriced bet. All bets here are simulated, with no real money.
+- **How it works:** it learns from about 44,600 past player performances, using recent scoring, rest, opponent defense and injuries. Four different models each make a prediction, and the predictions are combined.
+- **Result:** each model is off by about 5 points on average. The simplest one did as well as the most complex, and I haven't shown that any of them beats real betting lines.
+
 ## Results
 
 Trained on about 44,600 player-games from 2020-21 onward and tested on the 11,146 games after
@@ -26,7 +33,7 @@ Trained on about 44,600 player-games from 2020-21 onward and tested on the 11,14
   measured over/under against one league-wide line, which mostly tests whether a player is a
   starter. Switching to per-player lines gave the honest number in the table.
 - **56% beats a coin flip but doesn't prove an edge.** Sportsbook lines are sharper than a rolling
-  average. The live comparison against real lines is the actual test, and it's running now.
+  average. Comparing against real lines is the actual test.
 
 ## How it works
 
